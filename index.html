@@ -11,7 +11,7 @@
 	.hinweis a { color: #9A4A0C; }
 	.sprachen { float: right; }
 </style>
-<link rel="stylesheet" href="svg-animator.css?ver=0.6.0">
+<link rel="stylesheet" href="svg-animator.css?ver=0.6.1">
 <script>
 	/* Sprache: ?sprache=de|en|es, sonst die des Browsers */
 	window.physikalisSprache = ( new URLSearchParams( location.search ).get( 'sprache' ) || navigator.language || 'de' ).slice( 0, 2 ).toLowerCase();
@@ -31,12 +31,13 @@
 <script>
 	document.querySelector( '.ph-sva' ).setAttribute( 'data-sprache', window.physikalisSprache );
 </script>
-<script src="pfade.js?ver=0.6.0"></script>
-<script src="kodierer.js?ver=0.6.0"></script>
-<script src="animator-kern.js?ver=0.6.0"></script>
-<script src="animator-export.js?ver=0.6.0"></script>
-<script src="lottie.js?ver=0.6.0"></script>
-<script src="animator-texte.js?ver=0.6.0"></script>
-<script src="svg-animator.js?ver=0.6.0"></script>
+<script src="pfade.js?ver=0.6.1"></script>
+<script src="kodierer.js?ver=0.6.1"></script>
+<script src="animator-kern.js?ver=0.6.1"></script>
+<script src="animator-export.js?ver=0.6.1"></script>
+<script src="schrift.js?ver=0.6.1"></script>
+<script src="lottie.js?ver=0.6.1"></script>
+<script src="animator-texte.js?ver=0.6.1"></script>
+<script src="svg-animator.js?ver=0.6.1"></script>
 </body>
 </html>

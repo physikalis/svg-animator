@@ -37,7 +37,8 @@ Auf physikalis.de läuft das Werkzeug als Block im WordPress-Plugin „Physikali
 | `svg-animator.css` | Gestaltung |
 | `animator-kern.js` | Szene, Spuren, Übergänge, Farbverläufe, Einlesen von CSS-Animationen |
 | `animator-export.js` | SVG mit SMIL, Standbild, Bildfolgen |
-| `lottie.js` | Lottie-Ausgabe |
+| `schrift.js` | Liest Buchstabenumrisse aus TrueType-Schriftdateien (für Texte in Lottie) |
+| `lottie.js` | Lottie-Ausgabe; Texte werden zu Formen |
 | `kodierer.js` | GIF, APNG, WebP, MP4 und ZIP |
 | `pfade.js` | Pfadrechnung und Morphen |
 | `animator-texte.js` | englische und spanische Texte der Oberfläche |

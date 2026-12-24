@@ -1222,17 +1222,29 @@
 			"Images inside markers are not transferred to Lottie.",
 			"Las imágenes dentro de marcadores no se transfieren a Lottie."
 		],
-		"Animierte Farben und Stile von Texten werden in Lottie nicht übertragen; es gilt der Anfangszustand.": [
-			"Animated colors and styles of text are not transferred to Lottie; the initial state applies.",
-			"Los colores y estilos animados de los textos no se transfieren a Lottie; se usa el estado inicial."
+		"Einige animierte Stile von Texten werden in Lottie nicht übertragen; es gilt der Anfangszustand.": [
+			"Some animated styles of text are not transferred to Lottie; the initial state applies.",
+			"Algunos estilos animados de los textos no se transfieren a Lottie; se usa el estado inicial."
 		],
 		"Animierte Stile von Bildern werden in Lottie nicht übertragen; es gilt der Anfangszustand.": [
 			"Animated styles of images are not transferred to Lottie; the initial state applies.",
 			"Los estilos animados de las imágenes no se transfieren a Lottie; se usa el estado inicial."
 		],
-		"Ein Text ließ sich nicht als Bild umwandeln und fehlt in Lottie.": [
-			"A text could not be converted to an image and is missing in Lottie.",
-			"Un texto no se pudo convertir en imagen y falta en Lottie."
+		"Ein Text ließ sich nicht in Formen umwandeln und fehlt in Lottie.": [
+			"A text could not be converted to shapes and is missing in Lottie.",
+			"Un texto no se pudo convertir en formas y falta en Lottie."
+		],
+		"Für einen Text fand sich keine passende Schriftdatei; seine Umrisse wurden aus einem fein gerasterten Bild nachgezeichnet.": [
+			"No matching font file was found for a text; its outlines were traced from a finely rasterized image.",
+			"No se encontró un archivo de fuente adecuado para un texto; sus contornos se trazaron a partir de una imagen rasterizada fina."
+		],
+		"Eine Schriftdatei ließ sich nicht lesen; die Texte wurden nachgezeichnet.": [
+			"A font file could not be read; the texts were traced.",
+			"No se pudo leer un archivo de fuente; los textos se trazaron."
+		],
+		"Der Zugriff auf die installierten Schriften wurde nicht erlaubt; die Texte wurden nachgezeichnet.": [
+			"Access to the installed fonts was not allowed; the texts were traced.",
+			"No se permitió el acceso a las fuentes instaladas; los textos se trazaron."
 		],
 		"Ein Bild aus fremder Quelle ließ sich nicht einbetten und fehlt in Lottie.": [
 			"An image from an external source could not be embedded and is missing in Lottie.",

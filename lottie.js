@@ -11,16 +11,18 @@
  * Transformationssemantik (wie lottie-web, TransformProperty):
  *   M = verschiebung(p) · drehung(r) · [drehung(−sa) · scherX(−sk) · drehung(sa)] · skalierung(s/100) · verschiebung(−a)
  *
- * Texte und <image> (nur erzeugenAsync): werden im Browser als PNG gerastert (doppelte Zielauflösung) und als
- * Bild-Asset mit eigener Bildebene (ty 2) an ihrer Stelle in der Zeichenreihenfolge eingefügt; die Formebene wird dort
- * geteilt (Formebene – Bildebene – Formebene). Animierte Transformationen der Vorfahren laufen über Null-Ebenen (ty 3)
- * mit Eltern-Verknüpfung, Deckkraft und Sichtbarkeit aller Vorfahren werden zur Deckkraft der Bildebene multipliziert.
+ * Texte (nur erzeugenAsync) werden zu Formen: Weg 1 nimmt die echten Glyphenumrisse aus der Schriftdatei (schrift.js;
+ * Option schriften oder Local Font Access API), die Lage jedes Zeichens kommt aus dem Browser-Layout. Ohne passende
+ * Schrift wird der Text hochaufgelöst gerastert und seine Umrisse werden verfolgt und geglättet (Hinweis 'text-vektorisiert').
+ * <image> (nur erzeugenAsync) wird zum Bild-Asset mit eigener Bildebene (ty 2) an seiner Stelle der Zeichenreihenfolge; die
+ * Formebene wird dort geteilt. Animierte Vorfahren laufen über Null-Ebenen (ty 3), Deckkraft/Sichtbarkeit werden multipliziert.
  *
- * Nicht übertragbar (→ hinweise): Filter, Masken/Beschneidung, Mischmodus, animierte Text-/Bildstile,
+ * Nicht übertragbar (→ hinweise): Filter, Masken/Beschneidung, Mischmodus, animierte Bildstile,
  * Start per Klick/Hover/Sichtbarkeit, begrenzte Wiederholungszahl, Musterfüllungen.
  *
- * Nutzung: await PhysikalisSVGA.lottie.erzeugenAsync( projekt, { fps: 60, name, hintergrund: true, zielBreite: 1000, rasterFaktor: 2 } )
- *   → { json, hinweise }   (braucht DOM: getBBox/getCTM über ausfuhr.arbeitsSzene, Canvas zum Rastern)
+ * Nutzung: await PhysikalisSVGA.lottie.erzeugenAsync( projekt, { fps: 60, name, hintergrund: true, zielBreite: 1000,
+ *            schriften: [ ArrayBuffer | Blob, … ], lokaleSchriften: true } )
+ *   → { json, hinweise }   (braucht DOM: getBBox/getCTM über ausfuhr.arbeitsSzene, Canvas; Texte als Formen brauchen schrift.js)
  * PhysikalisSVGA.lottie.erzeugen( projekt, optionen ) arbeitet synchron ohne Texte und Bilder (Hinweise 'text'/'bild').
  * Die DOM-freien Umrechnungen stehen unter PhysikalisSVGA.lottie.intern (für Tests).
  *
@@ -724,6 +726,32 @@
 		'letter-spacing', 'word-spacing', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'baseline-shift', 'text-decoration', 'writing-mode',
 		'direction', 'unicode-bidi', 'white-space', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-opacity', 'stroke-width', 'stroke-linecap',
 		'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'paint-order', 'opacity', 'visibility', 'display', 'text-rendering' ];
+	/* Spuren, die bei Texten als Formen übertragen werden (zusätzlich zu den Transformationsspuren) */
+	const TEXT_SPUREN = new Set( [ 'deckkraft', 'sichtbar', 'fuellung', 'fuellDeckkraft', 'kontur', 'konturDeckkraft', 'konturBreite', 'mischmodus' ] );
+
+	/* Kontur { start, segmente: [ [ c1x, c1y, c2x, c2y, x, y ] ] } → Lottie-Form; abb(x, y) bildet jeden Punkt ab */
+	function formAusKontur( k, abb ) {
+		const v = [], ein = [], aus = [];
+		let p0 = abb( k.start[ 0 ], k.start[ 1 ] );
+		v.push( p0 );
+		ein.push( [ 0, 0 ] );
+		aus.push( [ 0, 0 ] );
+		const n = k.segmente.length;
+		k.segmente.forEach( ( s, j ) => {
+			const c1 = abb( s[ 0 ], s[ 1 ] ), c2 = abb( s[ 2 ], s[ 3 ] ), p1 = abb( s[ 4 ], s[ 5 ] );
+			aus[ aus.length - 1 ] = [ c1[ 0 ] - p0[ 0 ], c1[ 1 ] - p0[ 1 ] ];
+			const zuStart = j === n - 1 && Math.abs( p1[ 0 ] - v[ 0 ][ 0 ] ) < 1e-9 && Math.abs( p1[ 1 ] - v[ 0 ][ 1 ] ) < 1e-9;
+			if ( zuStart ) {
+				ein[ 0 ] = [ c2[ 0 ] - p1[ 0 ], c2[ 1 ] - p1[ 1 ] ];
+			} else {
+				v.push( p1 );
+				ein.push( [ c2[ 0 ] - p1[ 0 ], c2[ 1 ] - p1[ 1 ] ] );
+				aus.push( [ 0, 0 ] );
+			}
+			p0 = p1;
+		} );
+		return { c: true, v: v.map( ( q ) => rundListe( q ) ), i: ein.map( ( q ) => rundListe( q ) ), o: aus.map( ( q ) => rundListe( q ) ) };
+	}
 
 	/* ================================================================== */
 	/* Umwandlung der Szene (braucht DOM)                                  */
@@ -953,15 +981,25 @@
 				}
 				/* formInhalt liefert Lottie-Reihenfolge (oben zuerst) */
 				teile = this.formInhalt( el, sp, cs, kx2 ).reverse().map( ( f ) => ( { f } ) );
-			} else if ( tag === 'text' || tag === 'image' ) {
+			} else if ( tag === 'text' ) {
+				if ( this.wertStil( el, cs, 'visibility' ) !== 'visible' && ! kx2.sichtbarAktiv ) {
+					return [];
+				}
+				const items = this.textInhalt( el, sp, cs, kx2 );
+				if ( ! items ) {
+					this.hinweise.add( 'text' );
+					return [];
+				}
+				teile = items.reverse().map( ( f ) => ( { f } ) );
+			} else if ( tag === 'image' ) {
 				if ( this.wertStil( el, cs, 'visibility' ) !== 'visible' && ! kx2.sichtbarAktiv ) {
 					return [];
 				}
 				const stilSpuren = Object.keys( sp ).filter( ( x ) => ! this.k.TRANSFORM_SPUREN.includes( x ) && x !== 'deckkraft' && x !== 'sichtbar' );
-				if ( stilSpuren.length || ERBBAR.some( ( [ name ] ) => kx2.erbe && kx2.erbe[ name ] ) ) {
-					this.hinweise.add( tag === 'text' ? 'text-animiert' : 'bild-animiert' );
+				if ( stilSpuren.length ) {
+					this.hinweise.add( 'bild-animiert' );
 				}
-				teile = [ { b: { el, art: tag === 'text' ? 'text' : 'bild', kette: [], name: this.elementName( el ) } } ];
+				teile = [ { b: { el, art: 'bild', kette: [], name: this.elementName( el ) } } ];
 			} else if ( tag === 'use' ) {
 				teile = this.verweisTeile( el, kx2 );
 			} else {
@@ -1616,36 +1654,351 @@
 			};
 			return { f, ausrichten };
 		}
-		/* Element mit berechnetem Stil in ein eigenes SVG klonen und als PNG rastern → { png, w, h, bx, by, f } oder null */
-		async textRastern( el, f, ausrichten ) {
+		/* ---------------- Texte als Formen ----------------
+		 * Weg 1: echte Glyphenumrisse aus der Schriftdatei (Option schriften oder Local Font Access API), Lage jedes Zeichens
+		 *        aus dem Browser-Layout (getStartPositionOfChar/getRotationOfChar – damit sind Kerning, text-anchor, dx/dy,
+		 *        letter-spacing und tspan-Lagen genau wie im SVG).
+		 * Weg 3: Text hochaufgelöst rastern, Umrisse verfolgen und zu Bézierkurven glätten (Hinweis „text-vektorisiert“).
+		 * Ergebnis je <text>: Liste von Läufen { lauf, art: 'glyphen' | 'vektor', formen, strichFormen } in Textkoordinaten. */
+		async textVorbereiten() {
+			this.textFormen = new Map();
+			const texte = Array.from( this.svg.querySelectorAll( 'text' ) );
+			if ( ! texte.length ) {
+				return;
+			}
+			this.schnitte = [];
+			for ( const q of this.optionen.schriften || [] ) {
+				try {
+					const puffer = typeof Blob !== 'undefined' && q instanceof Blob ? await q.arrayBuffer() : q;
+					this.schnitte.push( ...ziel.schrift.lesen( puffer ) );
+				} catch ( e ) {
+					this.hinweise.add( 'schrift-unlesbar' );
+				}
+			}
+			for ( const el of texte ) {
+				let erg = null;
+				try {
+					erg = await this.textGlyphen( el );
+				} catch ( e ) {
+					erg = null;
+				}
+				if ( ! erg ) {
+					try {
+						erg = await this.textVektorisieren( el );
+					} catch ( e ) {
+						erg = null;
+					}
+					if ( erg && erg.length ) {
+						this.hinweise.add( 'text-vektorisiert' );
+					}
+				}
+				if ( ! erg ) {
+					this.hinweise.add( 'text-leer' );
+				}
+				this.textFormen.set( el, erg || [] );
+			}
+		}
+
+		/* Zeichen des Textes nach der Leerraumbehandlung, je mit dem Element (text/tspan/textPath/a), das es trägt */
+		textZeichen( el ) {
 			const k = this.k;
-			const bb = k.bbox( el );
-			if ( ! ( bb.width > 0 ) || ! ( bb.height > 0 ) ) {
+			const roh = [];
+			const gehe = ( knoten, lauf ) => {
+				for ( const c of Array.from( knoten.childNodes ) ) {
+					if ( c.nodeType === 3 || c.nodeType === 4 ) {
+						for ( const z of c.data ) {
+							roh.push( { z, lauf } );
+						}
+					} else if ( c.nodeType === 1 && c.namespaceURI === k.SVGNS && /^(tspan|textPath|a)$/.test( c.localName ) ) {
+						const cs = this.stilVon( c );
+						if ( cs && cs.display === 'none' ) {
+							continue;
+						}
+						gehe( c, c );
+					}
+				}
+			};
+			gehe( el, el );
+			const n = el.getNumberOfChars();
+			const laenge = ( liste ) => liste.reduce( ( s, x ) => s + x.z.length, 0 );
+			const zusammen = ( liste, zeilenweg ) => {
+				const erg = [];
+				for ( const x of liste ) {
+					let z = x.z;
+					if ( /[\n\r]/.test( z ) ) {
+						if ( zeilenweg ) {
+							continue;
+						}
+						z = ' ';
+					}
+					if ( z === '\t' ) {
+						z = ' ';
+					}
+					if ( z === ' ' && erg.length && erg[ erg.length - 1 ].z === ' ' ) {
+						continue;
+					}
+					erg.push( { z, lauf: x.lauf } );
+				}
+				return erg;
+			};
+			const kuerzen = ( liste ) => {
+				let a = 0, b = liste.length;
+				while ( a < b && liste[ a ].z === ' ' ) {
+					a++;
+				}
+				while ( b > a && liste[ b - 1 ].z === ' ' ) {
+					b--;
+				}
+				return liste.slice( a, b );
+			};
+			const cs = this.stilVon( el );
+			let erhalten = /^pre|^break/.test( ( cs && cs.whiteSpace ) || '' );
+			try {
+				erhalten = erhalten || !! el.closest( '[*|space="preserve"]' );
+			} catch ( e ) {
+				/* Selektor nicht unterstützt */
+			}
+			const kandidaten = erhalten
+				? [ roh.map( ( x ) => ( { z: /[\n\r\t]/.test( x.z ) ? ' ' : x.z, lauf: x.lauf } ) ) ]
+				: [ kuerzen( zusammen( roh, false ) ), kuerzen( zusammen( roh, true ) ), zusammen( roh, false ) ];
+			return kandidaten.find( ( l ) => laenge( l ) === n ) || null;
+		}
+
+		/* Schnitt zu einem berechneten Stil: aus der Option schriften, sonst über die Local Font Access API */
+		async schnittFuer( cs ) {
+			const S = ziel.schrift;
+			let w = S.schnittWaehlen( this.schnitte, cs.fontFamily, cs.fontWeight, cs.fontStyle );
+			if ( w || this.optionen.lokaleSchriften === false ) {
+				return w;
+			}
+			const liste = await this.lokaleSchriftListe();
+			if ( ! liste.length ) {
 				return null;
 			}
+			this.geladeneFamilien = this.geladeneFamilien || new Set();
+			for ( const fam of S.familienListe( cs.fontFamily ) ) {
+				if ( this.geladeneFamilien.has( fam ) ) {
+					continue;
+				}
+				this.geladeneFamilien.add( fam );
+				const passend = liste.filter( ( f ) => String( f.family || '' ).toLowerCase() === fam || String( f.fullName || '' ).toLowerCase() === fam );
+				const bekannt = new Set( this.schnitte.map( ( s ) => s.postscript ) );
+				for ( const f of passend ) {
+					if ( bekannt.has( f.postscriptName ) ) {
+						continue;
+					}
+					try {
+						const schnitte = S.lesen( await ( await f.blob() ).arrayBuffer() );
+						for ( const s of schnitte ) {
+							if ( ! bekannt.has( s.postscript ) ) {
+								bekannt.add( s.postscript );
+								this.schnitte.push( s );
+							}
+						}
+					} catch ( e ) {
+						/* Datei nicht lesbar (z. B. WOFF): überspringen */
+					}
+				}
+				if ( passend.length ) {
+					break;
+				}
+			}
+			w = S.schnittWaehlen( this.schnitte, cs.fontFamily, cs.fontWeight, cs.fontStyle );
+			return w;
+		}
+		async lokaleSchriftListe() {
+			if ( this.lokaleListe ) {
+				return this.lokaleListe;
+			}
+			this.lokaleListe = [];
+			if ( typeof window === 'undefined' || typeof window.queryLocalFonts !== 'function' ) {
+				return this.lokaleListe;
+			}
+			try {
+				if ( navigator.permissions && navigator.permissions.query ) {
+					const st = await navigator.permissions.query( { name: 'local-fonts' } ).catch( () => null );
+					if ( st && st.state === 'denied' ) {
+						this.hinweise.add( 'schriften-verweigert' );
+						return this.lokaleListe;
+					}
+					if ( st && st.state === 'prompt' && navigator.userActivation && ! navigator.userActivation.isActive ) {
+						return this.lokaleListe; /* Rechteabfrage bräuchte eine Benutzergeste */
+					}
+				}
+				const zeit = Math.max( 1000, +this.optionen.schriftWartezeit || 60000 );
+				this.lokaleListe = ( await Promise.race( [ window.queryLocalFonts(), new Promise( ( ok ) => setTimeout( () => ok( [] ), zeit ) ) ] ) ) || [];
+			} catch ( e ) {
+				this.hinweise.add( 'schriften-verweigert' );
+				this.lokaleListe = [];
+			}
+			return this.lokaleListe;
+		}
+
+		/* Weg 1: Glyphenumrisse → { lauf, art: 'glyphen', formen } je Lauf, oder null (dann Weg 3) */
+		async textGlyphen( el ) {
+			const cs0 = this.stilVon( el );
+			if ( ! cs0 || ! /^horizontal|^lr|^rl/.test( cs0.writingMode || 'horizontal-tb' ) ) {
+				return null;
+			}
+			if ( el.getAttribute( 'lengthAdjust' ) === 'spacingAndGlyphs' && el.hasAttribute( 'textLength' ) ) {
+				return null;
+			}
+			const zeichen = this.textZeichen( el );
+			if ( ! zeichen ) {
+				return null;
+			}
+			const laeufe = [];
+			const schnittJeLauf = new Map();
+			let idx = 0;
+			for ( const z of zeichen ) {
+				const i = idx;
+				idx += z.z.length;
+				if ( /^\s$/.test( z.z ) ) {
+					continue;
+				}
+				let s = schnittJeLauf.get( z.lauf );
+				if ( s === undefined ) {
+					const cs = this.stilVon( z.lauf );
+					if ( ! cs || ( cs.textDecorationLine && cs.textDecorationLine !== 'none' ) || ( cs.fontVariantCaps && cs.fontVariantCaps !== 'normal' ) ) {
+						return null;
+					}
+					const w = await this.schnittFuer( cs );
+					if ( ! w || w.ersatzFett || w.ersatzKursiv ) {
+						return null;
+					}
+					s = { schnitt: w.schnitt, groesse: parseFloat( cs.fontSize ) || 16 };
+					schnittJeLauf.set( z.lauf, s );
+				}
+				const g = s.schnitt.glyphe( z.z.codePointAt( 0 ) );
+				if ( ! g ) {
+					return null; /* Zeichen fehlt in der Schrift: der Browser nimmt eine Ersatzschrift */
+				}
+				let pos, dreh = 0;
+				try {
+					pos = el.getStartPositionOfChar( i );
+					dreh = el.getRotationOfChar( i ) || 0;
+				} catch ( e ) {
+					return null;
+				}
+				const m = s.groesse / s.schnitt.einheiten;
+				const c = Math.cos( dreh * Math.PI / 180 ), sn = Math.sin( dreh * Math.PI / 180 );
+				const abb = ( x, y ) => {
+					const u = x * m, v = -y * m;
+					return [ pos.x + u * c - v * sn, pos.y + u * sn + v * c ];
+				};
+				let lauf = laeufe[ laeufe.length - 1 ];
+				if ( ! lauf || lauf.lauf !== z.lauf ) {
+					lauf = { lauf: z.lauf, art: 'glyphen', formen: [] };
+					laeufe.push( lauf );
+				}
+				for ( const k of s.schnitt.konturen( g ) ) {
+					lauf.formen.push( formAusKontur( k, abb ) );
+				}
+			}
+			return laeufe;
+		}
+
+		/* Weg 3: Text je Lauf (Füllung und Kontur getrennt) hochaufgelöst rastern und Umrisse verfolgen */
+		async textVektorisieren( el ) {
+			const k = this.k, S = ziel.schrift;
+			const bb = k.bbox( el );
+			if ( ! ( bb.width > 0 ) || ! ( bb.height > 0 ) ) {
+				return [];
+			}
+			const zeichen = this.textZeichen( el );
+			const laeufe = [];
+			const gesehen = new Set();
+			if ( zeichen ) {
+				for ( const z of zeichen ) {
+					if ( ! /^\s$/.test( z.z ) && ! gesehen.has( z.lauf ) ) {
+						gesehen.add( z.lauf );
+						laeufe.push( z.lauf );
+					}
+				}
+			} else {
+				laeufe.push( el, ...Array.from( el.querySelectorAll( 'tspan, textPath, a' ) ) );
+			}
+			/* Auflösung: vektorFaktor (Standard 8) × Zielgröße, gemessen mit der Gesamtmatrix bis zur Wurzel */
+			let welt = 1;
+			try {
+				const a = this.svg.getScreenCTM(), b = el.getScreenCTM();
+				if ( a && b ) {
+					const rel = a.inverse().multiply( b );
+					welt = Math.sqrt( Math.abs( rel.a * rel.d - rel.b * rel.c ) ) || 1;
+				}
+			} catch ( e ) {
+				welt = 1;
+			}
+			const zielBreite = +this.optionen.zielBreite > 0 ? +this.optionen.zielBreite : 1000;
+			const faktor = +this.optionen.vektorFaktor > 0 ? Math.min( 32, +this.optionen.vektorFaktor ) : 8;
 			const cs = this.stilVon( el );
 			const fs = parseFloat( cs && cs.fontSize ) || 16;
-			const strich = cs && cs.stroke && cs.stroke !== 'none' ? parseFloat( cs.strokeWidth ) || 0 : 0;
-			const rand = 0.2 * fs + strich + 2 / f;
-			const [ bx, by ] = ausrichten ? ausrichten( bb.x - rand, bb.y - rand ) : [ bb.x - rand, bb.y - rand ];
-			let bw = bb.x + bb.width + rand - bx, bh = bb.y + bb.height + rand - by;
-			f = Math.min( f, 4096 / bw, 4096 / bh );
+			let strich = 0;
+			for ( const l of laeufe ) {
+				const c = this.stilVon( l );
+				if ( c && c.stroke && c.stroke !== 'none' ) {
+					strich = Math.max( strich, parseFloat( c.strokeWidth ) || 0 );
+				}
+			}
+			const rand = 0.25 * fs + strich;
+			const bx = bb.x - rand, by = bb.y - rand;
+			let bw = bb.width + 2 * rand, bh = bb.height + 2 * rand;
+			let f = faktor * welt * zielBreite / Math.max( 1e-9, this.vb.breite );
+			f = Math.max( 1e-6, Math.min( f, 8192 / bw, 8192 / bh, Math.sqrt( 3.2e7 / ( bw * bh ) ) ) );
 			const cw = Math.max( 1, Math.ceil( bw * f ) ), ch = Math.max( 1, Math.ceil( bh * f ) );
 			bw = cw / f;
 			bh = ch / f;
+			const tol = +this.optionen.vektorToleranz > 0 ? +this.optionen.vektorToleranz : 0.35;
+			const formenAus = async ( lauf, art ) => {
+				const werte = await this.textMaske( el, lauf, art, { bx, by, bw, bh, cw, ch } );
+				if ( ! werte ) {
+					return [];
+				}
+				const erg = [];
+				for ( const pkt of S.konturenVerfolgen( werte, cw, ch, 0.5 ) ) {
+					let flaeche = 0;
+					for ( let i = 0; i < pkt.length; i++ ) {
+						const p = pkt[ i ], q = pkt[ ( i + 1 ) % pkt.length ];
+						flaeche += p[ 0 ] * q[ 1 ] - q[ 0 ] * p[ 1 ];
+					}
+					if ( Math.abs( flaeche ) < 1 ) {
+						continue; /* Staub unter einem Rasterpunkt */
+					}
+					const g = S.glaetten( pkt, tol );
+					if ( g ) {
+						erg.push( formAusKontur( g, ( x, y ) => [ bx + x / f, by + y / f ] ) );
+					}
+				}
+				return erg;
+			};
+			const erg = [];
+			for ( const lauf of laeufe ) {
+				const c = this.stilVon( lauf );
+				const mitStrich = c && c.stroke && c.stroke !== 'none' && ( parseFloat( c.strokeWidth ) || 0 ) > 0;
+				const mitFuell = c && c.fill && c.fill !== 'none';
+				const formen = mitFuell ? await formenAus( lauf, 'fuellung' ) : [];
+				const strichFormen = mitStrich ? await formenAus( lauf, 'kontur' ) : [];
+				if ( formen.length || strichFormen.length ) {
+					erg.push( { lauf, art: 'vektor', formen, strichFormen } );
+				}
+			}
+			return erg;
+		}
+		/* Deckungsmaske (0…1 je Rasterpunkt) eines Laufs: nur dessen Füllung bzw. Kontur in Schwarz, alles andere unsichtbar */
+		async textMaske( el, lauf, art, r ) {
+			const k = this.k;
 			const dok = document.implementation.createDocument( k.SVGNS, 'svg', null );
 			const wurzel = dok.documentElement;
-			wurzel.setAttribute( 'width', String( cw ) );
-			wurzel.setAttribute( 'height', String( ch ) );
-			wurzel.setAttribute( 'viewBox', [ bx, by, bw, bh ].join( ' ' ) );
+			wurzel.setAttribute( 'width', String( r.cw ) );
+			wurzel.setAttribute( 'height', String( r.ch ) );
+			wurzel.setAttribute( 'viewBox', [ r.bx, r.by, r.bw, r.bh ].join( ' ' ) );
 			wurzel.setAttribute( 'preserveAspectRatio', 'none' );
 			const defs = dok.createElementNS( k.SVGNS, 'defs' );
 			wurzel.appendChild( defs );
 			const verweise = new Set();
 			const kopie = dok.importNode( el, true );
-			this.stilUebertragen( el, kopie, true, verweise );
+			this.stilUebertragen( el, kopie, true, verweise, ( orig ) => ( orig === lauf ? art : null ) );
 			wurzel.appendChild( kopie );
-			/* Verläufe, Muster und Pfade (textPath), auf die verwiesen wird */
 			const erledigt = new Set();
 			const hinzu = ( id, tiefe = 0 ) => {
 				if ( ! id || erledigt.has( id ) || tiefe > 8 ) {
@@ -1656,18 +2009,33 @@
 				if ( ! z ) {
 					return;
 				}
-				const kz = dok.importNode( z, true );
-				defs.appendChild( kz );
+				defs.appendChild( dok.importNode( z, true ) );
 				const href = z.getAttribute( 'href' ) || z.getAttributeNS( XLINK, 'href' );
 				if ( href && href[ 0 ] === '#' ) {
 					hinzu( href.slice( 1 ), tiefe + 1 );
 				}
 			};
 			verweise.forEach( ( id ) => hinzu( id ) );
-			const text = new XMLSerializer().serializeToString( wurzel );
-			return this.svgTextRastern( text, cw, ch, { bx, by, f } );
+			const url = URL.createObjectURL( new Blob( [ new XMLSerializer().serializeToString( wurzel ) ], { type: 'image/svg+xml' } ) );
+			try {
+				const bild = await bildLaden( url, false );
+				const c = document.createElement( 'canvas' );
+				c.width = r.cw;
+				c.height = r.ch;
+				const x = c.getContext( '2d', { willReadFrequently: true } );
+				x.drawImage( bild, 0, 0, r.cw, r.ch );
+				const d = x.getImageData( 0, 0, r.cw, r.ch ).data;
+				const werte = new Float32Array( r.cw * r.ch );
+				for ( let i = 0, j = 3; i < werte.length; i++, j += 4 ) {
+					werte[ i ] = d[ j ] / 255;
+				}
+				return werte;
+			} finally {
+				URL.revokeObjectURL( url );
+			}
 		}
-		stilUebertragen( orig, kopie, istWurzel, verweise ) {
+		/* Berechneten Stil auf die Kopie übertragen; maske(orig) → 'fuellung' | 'kontur' | null färbt nur diesen Teil schwarz */
+		stilUebertragen( orig, kopie, istWurzel, verweise, maske ) {
 			const cs = this.stilVon( orig );
 			kopie.removeAttribute( 'data-pa' );
 			kopie.removeAttribute( 'style' );
@@ -1692,6 +2060,14 @@
 					kopie.style.setProperty( n, v );
 				}
 			}
+			if ( maske ) {
+				const art = maske( orig );
+				kopie.style.setProperty( 'fill', art === 'fuellung' ? '#000' : 'none' );
+				kopie.style.setProperty( 'stroke', art === 'kontur' ? '#000' : 'none' );
+				for ( const n of [ 'fill-opacity', 'stroke-opacity', 'opacity' ] ) {
+					kopie.style.setProperty( n, '1' );
+				}
+			}
 			if ( istWurzel ) {
 				for ( const [ n, v ] of [ [ 'opacity', '1' ], [ 'visibility', 'visible' ], [ 'filter', 'none' ], [ 'clip-path', 'none' ], [ 'mask', 'none' ], [ 'transform', 'none' ] ] ) {
 					kopie.style.setProperty( n, v );
@@ -1706,18 +2082,78 @@
 			const ok = Array.from( orig.children ), kk = Array.from( kopie.children );
 			ok.forEach( ( c, i ) => {
 				if ( kk[ i ] ) {
-					this.stilUebertragen( c, kk[ i ], false, verweise );
+					this.stilUebertragen( c, kk[ i ], false, verweise, maske );
 				}
 			} );
 		}
-		async svgTextRastern( text, cw, ch, lage ) {
-			const url = URL.createObjectURL( new Blob( [ text ], { type: 'image/svg+xml' } ) );
-			try {
-				const bild = await bildLaden( url, false );
-				return leinwandPng( cw, ch, ( c ) => c.drawImage( bild, 0, 0, cw, ch ), lage );
-			} finally {
-				URL.revokeObjectURL( url );
+		/* Lottie-Inhalt eines <text> (Lottie-Reihenfolge, oben zuerst) oder null, wenn nicht vorbereitet */
+		textInhalt( el, sp, cs, kx ) {
+			if ( ! this.textFormen || ! this.textFormen.has( el ) ) {
+				return null;
 			}
+			const laeufe = this.textFormen.get( el );
+			const unbekannt = Object.keys( sp ).filter( ( x ) => ! this.k.TRANSFORM_SPUREN.includes( x ) && ! this.k.FILTER_SPUREN.includes( x ) && ! TEXT_SPUREN.has( x ) );
+			if ( unbekannt.length || ( sp.konturBreite && laeufe.some( ( l ) => l.art === 'vektor' ) ) ) {
+				this.hinweise.add( 'text-animiert' );
+			}
+			const items = [];
+			for ( const l of laeufe ) {
+				let spL = sp, kxL = kx, csL = cs;
+				if ( l.lauf !== el ) {
+					csL = this.stilVon( l.lauf );
+					spL = this.spuren( l.lauf.getAttribute( 'data-pa' ) );
+					kxL = Object.assign( {}, kx, { erbe: Object.assign( {}, kx.erbe ) } );
+					/* Spuren des <text> (und dazwischenliegender tspan) erben, sofern der Lauf den Wert nicht selbst setzt */
+					const kette = [];
+					for ( let p = l.lauf.parentNode; p && p !== el.parentNode; p = p.parentNode ) {
+						kette.unshift( p );
+					}
+					for ( const p of kette ) {
+						const spP = p === el ? sp : this.spuren( p.getAttribute( 'data-pa' ) );
+						for ( const [ name, attr ] of ERBBAR ) {
+							if ( spP[ name ] ) {
+								kxL.erbe[ name ] = spP[ name ];
+							} else if ( p !== el && ( p.hasAttribute( attr ) || ( p.style && p.style.getPropertyValue( attr ) ) ) ) {
+								delete kxL.erbe[ name ];
+							}
+						}
+					}
+				}
+				const nm = 'Text ' + ( l.lauf === el ? this.elementName( el ) : this.elementName( l.lauf ) );
+				const fl = this.fuellung( l.lauf, spL, csL, kxL );
+				if ( fl ) {
+					fl.r = l.art === 'vektor' ? 2 : 1; /* Glyphen: nonzero wie TrueType; verfolgte Umrisse: evenodd */
+				}
+				if ( l.art === 'glyphen' ) {
+					const st = this.kontur( l.lauf, spL, csL, kxL );
+					const shs = l.formen.map( ( f, i ) => shItem( f, 'Glyphe ' + ( i + 1 ) ) );
+					if ( shs.length && ( st || fl ) ) {
+						items.push( gr( shs.concat( st ? [ st ] : [], fl ? [ fl ] : [] ), trItem(), nm ) );
+					}
+				} else {
+					if ( l.formen.length && fl ) {
+						items.push( gr( l.formen.map( ( f, i ) => shItem( f, 'Umriss ' + ( i + 1 ) ) ).concat( [ fl ] ), trItem(), nm ) );
+					}
+					if ( l.strichFormen.length ) {
+						const st = this.kontur( l.lauf, spL, csL, kxL );
+						if ( st ) {
+							const alsFl = { ty: st.ty === 'gs' ? 'gf' : 'fl', nm: 'Kontur (als Fläche)', o: st.o, r: 2 };
+							for ( const n of [ 'c', 'g', 's', 'e', 't', 'h', 'a' ] ) {
+								if ( st[ n ] !== undefined ) {
+									alsFl[ n ] = st[ n ];
+								}
+							}
+							items.push( gr( l.strichFormen.map( ( f, i ) => shItem( f, 'Umriss ' + ( i + 1 ) ) ).concat( [ alsFl ] ), trItem(), nm + ' (Kontur)' ) );
+						}
+					}
+				}
+			}
+			/* spätere Läufe liegen oben; innerhalb eines Laufs die Kontur über der Füllung */
+			const erg = [];
+			for ( let i = items.length - 1; i >= 0; i-- ) {
+				erg.push( items[ i ] );
+			}
+			return erg;
 		}
 		/* <image>: eingebettetes PNG/JPEG/WebP/GIF direkt als Asset; sonst (SVG, externe Datei, „slice“) in den Elementrahmen rastern */
 		async bildRastern( el, f ) {
@@ -1772,7 +2208,7 @@
 					continue;
 				}
 				const bloecke = this.bildBloecke( t.b );
-				const { f, ausrichten } = this.rasterMassstab( bloecke );
+				const { f } = this.rasterMassstab( bloecke );
 				const schl = t.b.el;
 				let liste = speicher.get( schl );
 				if ( ! liste ) {
@@ -1782,7 +2218,7 @@
 				if ( ! r ) {
 					let erg = null;
 					try {
-						erg = t.b.art === 'text' ? await this.textRastern( t.b.el, f, ausrichten ) : await this.bildRastern( t.b.el, f );
+						erg = await this.bildRastern( t.b.el, f );
 					} catch ( e ) {
 						erg = null;
 					}
@@ -1792,7 +2228,7 @@
 				t.b.raster = r.erg;
 				t.b.bloecke = bloecke;
 				if ( ! r.erg ) {
-					this.hinweise.add( t.b.art === 'text' ? 'text-leer' : 'bild-extern' );
+					this.hinweise.add( 'bild-extern' );
 				}
 			}
 		}
@@ -1999,17 +2435,28 @@
 		}
 	}
 	/**
-	 * Wie erzeugen, aber Texte und <image> werden gerastert (PNG, doppelte Zielauflösung) und als Bildebenen (ty 2)
-	 * an der richtigen Stelle der Zeichenreihenfolge eingefügt; animierte Vorfahren über Null-Ebenen (ty 3).
+	 * Wie erzeugen, aber mit Texten als Formen (Glyphenumrisse bzw. verfolgte Umrisse) und <image> als Bildebenen (ty 2)
+	 * an der richtigen Stelle der Zeichenreihenfolge; animierte Vorfahren von Bildern über Null-Ebenen (ty 3).
 	 * @param {object} projekt
-	 * @param {object} optionen { fps: 60, name, hintergrund: true, zielBreite: 1000 (Anzeigebreite in px), rasterFaktor: 2 }
+	 * @param {object} optionen {
+	 *   fps: 60, name, hintergrund: true,
+	 *   zielBreite: 1000        Anzeigebreite in px (Auflösung beim Rastern),
+	 *   schriften: []           Schriftdateien (TTF/OTF mit glyf, TTC) als ArrayBuffer, Uint8Array oder Blob,
+	 *   lokaleSchriften: true   fehlende Schriften über window.queryLocalFonts() holen (Chromium, Rechteabfrage),
+	 *   schriftWartezeit: 60000 höchstens so lange (ms) auf die Rechteabfrage warten,
+	 *   vektorFaktor: 8         Rasterauflösung beim Vektorisieren (× Zielgröße), vektorToleranz: 0.35 (Rasterpunkte),
+	 *   rasterFaktor: 2         Rasterauflösung für <image>, das nicht unverändert eingebettet werden kann }
 	 * @returns {Promise<{ json: object, hinweise: string[] }>}
 	 */
 	async function erzeugenAsync( projekt, optionen = {} ) {
 		pruefeModule();
+		if ( ! ziel.schrift ) {
+			throw new Error( 'lottie: schrift.js muss geladen sein' );
+		}
 		const arbeit = ziel.ausfuhr.arbeitsSzene( projekt );
 		try {
 			const bau = new Bau( projekt, optionen || {}, arbeit );
+			await bau.textVorbereiten();
 			const teile = bau.bauenTeile();
 			await bau.bilderRastern( teile );
 			const json = bau.json( teile, true );
