@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SVG-Animator – Physikalis</title>
+<style>
+	body { font-family: system-ui, sans-serif; margin: 1.5rem; background: #FBF8F1; color: #2B2B2B; }
+	h1 { font-size: 1.6rem; margin: 0 0 .3rem; }
+	.hinweis { margin: 0 0 1.2rem; color: #5F5E5A; }
+	.hinweis a { color: #9A4A0C; }
+	.sprachen { float: right; }
+</style>
+<link rel="stylesheet" href="svg-animator.css?ver=0.6.0">
+<script>
+	/* Sprache: ?sprache=de|en|es, sonst die des Browsers */
+	window.physikalisSprache = ( new URLSearchParams( location.search ).get( 'sprache' ) || navigator.language || 'de' ).slice( 0, 2 ).toLowerCase();
+	if ( ! [ 'de', 'en', 'es' ].includes( window.physikalisSprache ) ) {
+		window.physikalisSprache = 'en';
+	}
+	document.documentElement.lang = window.physikalisSprache;
+</script>
+</head>
+<body>
+<p class="sprachen"><a href="?sprache=de">Deutsch</a> · <a href="?sprache=en">English</a> · <a href="?sprache=es">Español</a></p>
+<h1>SVG-Animator</h1>
+<p class="hinweis">SVG-Grafiken mit Schlüsselbildern animieren und als animierte SVG, Lottie, MP4, GIF, APNG, WebP oder PNG speichern. Online auf <a href="https://physikalis.de/werkzeuge/svg-animator/">physikalis.de/werkzeuge/svg-animator</a>.</p>
+<div class="ph-sva" data-werkzeug="svg-animator">
+	<noscript><p>Der SVG-Animator braucht JavaScript. Er läuft vollständig in deinem Browser; es werden keine Daten übertragen.</p></noscript>
+</div>
+<script>
+	document.querySelector( '.ph-sva' ).setAttribute( 'data-sprache', window.physikalisSprache );
+</script>
+<script src="pfade.js?ver=0.6.0"></script>
+<script src="kodierer.js?ver=0.6.0"></script>
+<script src="animator-kern.js?ver=0.6.0"></script>
+<script src="animator-export.js?ver=0.6.0"></script>
+<script src="lottie.js?ver=0.6.0"></script>
+<script src="animator-texte.js?ver=0.6.0"></script>
+<script src="svg-animator.js?ver=0.6.0"></script>
+</body>
+</html>
